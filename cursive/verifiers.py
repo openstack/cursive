@@ -14,6 +14,7 @@
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import mldsa
 from cryptography.hazmat.primitives.asymmetric import utils
 from cryptography.hazmat.primitives import hashes
 
@@ -73,3 +74,29 @@ class DSAVerifier:
         self._public_key.verify(
             self._signature, digest, utils.Prehashed(self._hash_method)
         )
+
+
+class MLDSAVerifier:
+    """Verifier for ML-DSA (FIPS 204) signatures.
+
+    ML-DSA does not support the Prehashed verification used by the other
+    verifiers in this module. Instead, the message is hashed incrementally
+    into the FIPS 204 "external mu" representative via MLDSAMuHasher, so
+    callers can keep streaming data through update() without buffering the
+    whole (potentially multi-GB) image in memory. hash_method is accepted
+    only to match the common verifier/create_verifier signature used by
+    signature_utils.SignatureKeyType; ML-DSA has no externally selectable
+    hash algorithm, so it is unused here.
+    """
+
+    def __init__(self, signature, hash_method, public_key):
+        self._signature = signature
+        self._public_key = public_key
+        self._hasher = mldsa.MLDSAMuHasher(public_key)
+
+    def update(self, data):
+        self._hasher.update(data)
+
+    def verify(self):
+        mu = self._hasher.finalize()
+        self._public_key.verify_mu(self._signature, mu)

@@ -20,6 +20,7 @@ import cryptography.exceptions as crypto_exceptions
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.asymmetric import dsa
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import mldsa
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric import rsa
 from oslo_utils import timeutils
@@ -112,11 +113,11 @@ class FakeCryptoCertificate:
 class TestSignatureUtils(base.TestCase):
     """Test methods of signature_utils"""
 
-    def setUp(self):
-        super().setUp()
-
-    def tearDown(self):
-        super().tearDown()
+    def _generate_mldsa_key(self, private_key_type):
+        try:
+            return private_key_type.generate()
+        except crypto_exceptions.UnsupportedAlgorithm:
+            self.skipTest('ML-DSA key generation is not supported')
 
     def test_should_create_verifier(self):
         image_props = {
@@ -230,6 +231,86 @@ class TestSignatureUtils(base.TestCase):
             verifier.verify()
 
     @mock.patch('cursive.signature_utils.get_public_key')
+    def test_verify_signature_MLDSA(self, mock_get_pub_key):
+        data = b'224626ae19824466f2a7f39ab7b80f7f'
+        private_key = self._generate_mldsa_key(mldsa.MLDSA65PrivateKey)
+        public_key = private_key.public_key()
+        mock_get_pub_key.return_value = public_key
+
+        # Sign over the same "external mu" representative that
+        # MLDSAVerifier.verify() will recompute via MLDSAMuHasher.
+        hasher = mldsa.MLDSAMuHasher(public_key)
+        hasher.update(data)
+        mu = hasher.finalize()
+        sig = private_key.sign_mu(mu)
+        signature = base64.b64encode(sig)
+
+        img_sig_cert_uuid = 'fea14bc2-d75f-4ba5-bccc-b5c924ad0693'
+        # hash_method is unused by ML-DSA verification itself, but is
+        # still a required image property, so any valid HASH_METHODS
+        # entry works here.
+        verifier = signature_utils.get_verifier(
+            None,
+            img_sig_cert_uuid,
+            'SHA-256',
+            signature,
+            signature_utils.ML_DSA_65,
+        )
+        verifier.update(data)
+        verifier.verify()
+
+    def _verify_mldsa_variant(self, key_type, private_key_type):
+        """Helper to verify ML-DSA-44/65/87 with same external-mu flow."""
+        private_key = self._generate_mldsa_key(private_key_type)
+        data = b'224626ae19824466f2a7f39ab7b80f7f'
+        public_key = private_key.public_key()
+        with mock.patch(
+            'cursive.signature_utils.get_public_key',
+            return_value=public_key,
+        ):
+            hasher = mldsa.MLDSAMuHasher(public_key)
+            hasher.update(data)
+            mu = hasher.finalize()
+            sig = private_key.sign_mu(mu)
+            signature = base64.b64encode(sig)
+            verifier = signature_utils.get_verifier(
+                None,
+                'fea14bc2-d75f-4ba5-bccc-b5c924ad0693',
+                'SHA-256',
+                signature,
+                key_type,
+            )
+            verifier.update(data)
+            verifier.verify()
+
+    def test_verify_signature_MLDSA_44(self):
+        self._verify_mldsa_variant(
+            signature_utils.ML_DSA_44, mldsa.MLDSA44PrivateKey
+        )
+
+    def test_verify_signature_MLDSA_87(self):
+        self._verify_mldsa_variant(
+            signature_utils.ML_DSA_87, mldsa.MLDSA87PrivateKey
+        )
+
+    @mock.patch('cursive.signature_utils.get_public_key')
+    def test_verify_signature_MLDSA_bad_signature(self, mock_get_pub_key):
+        data = b'224626ae19824466f2a7f39ab7b80f7f'
+        private_key = self._generate_mldsa_key(mldsa.MLDSA65PrivateKey)
+        public_key = private_key.public_key()
+        mock_get_pub_key.return_value = public_key
+        img_sig_cert_uuid = 'fea14bc2-d75f-4ba5-bccc-b5c924ad0693'
+        verifier = signature_utils.get_verifier(
+            None,
+            img_sig_cert_uuid,
+            'SHA-256',
+            base64.b64encode(b'A' * 3309),
+            signature_utils.ML_DSA_65,
+        )
+        verifier.update(data)
+        self.assertRaises(crypto_exceptions.InvalidSignature, verifier.verify)
+
+    @mock.patch('cursive.signature_utils.get_public_key')
     def test_verify_signature_bad_signature(self, mock_get_pub_key):
         data = b'224626ae19824466f2a7f39ab7b80f7f'
         mock_get_pub_key.return_value = TEST_RSA_PRIVATE_KEY.public_key()
@@ -312,7 +393,13 @@ class TestSignatureUtils(base.TestCase):
         )
 
     def test_signature_key_type_lookup(self):
-        for sig_format in [signature_utils.RSA_PSS, signature_utils.DSA]:
+        for sig_format in [
+            signature_utils.RSA_PSS,
+            signature_utils.DSA,
+            signature_utils.ML_DSA_44,
+            signature_utils.ML_DSA_65,
+            signature_utils.ML_DSA_87,
+        ]:
             sig_key_type = signature_utils.SignatureKeyType.lookup(sig_format)
             self.assertIsInstance(
                 sig_key_type, signature_utils.SignatureKeyType
@@ -358,6 +445,20 @@ class TestSignatureUtils(base.TestCase):
         mock_get_cert.return_value = fake_cert
         sig_key_type = signature_utils.SignatureKeyType.lookup(
             signature_utils.DSA
+        )
+        result_pub_key = signature_utils.get_public_key(
+            None, None, sig_key_type
+        )
+        self.assertEqual(fake_cert.public_key(), result_pub_key)
+
+    @mock.patch('cursive.signature_utils.get_certificate')
+    @mock.patch('cursive.certificate_utils.verify_certificate')
+    def test_get_public_key_mldsa(self, mock_verify_cert, mock_get_cert):
+        private_key = self._generate_mldsa_key(mldsa.MLDSA65PrivateKey)
+        fake_cert = FakeCryptoCertificate(private_key.public_key())
+        mock_get_cert.return_value = fake_cert
+        sig_key_type = signature_utils.SignatureKeyType.lookup(
+            signature_utils.ML_DSA_65
         )
         result_pub_key = signature_utils.get_public_key(
             None, None, sig_key_type

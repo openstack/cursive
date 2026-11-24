@@ -475,7 +475,7 @@ class TestSignatureUtils(base.TestCase):
             signature_utils.ML_DSA_65
         )
         result_pub_key = signature_utils.get_public_key(
-            None, None, sig_key_type
+            None, 'certificate-uuid', sig_key_type
         )
         self.assertEqual(fake_cert.public_key(), result_pub_key)
 

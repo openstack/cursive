@@ -24,8 +24,14 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: 3 :: Only",
+    "Typing :: Typed",
 ]
 dynamic = ["version", "dependencies"]
+
+[dependency-groups]
+types = [
+    "mypy", # MIT
+]
 
 [project.urls]
 Homepage = "https://docs.openstack.org/cursive"
@@ -47,6 +53,20 @@ omit = [
 [tool.coverage.report]
 ignore_errors = true
 show_missing = true
+
+[tool.mypy]
+python_version = "3.11"
+show_column_numbers = true
+show_error_context = true
+strict = true
+disable_error_code = ["import-untyped"]
+exclude = "(?x)(doc | releasenotes)"
+
+[[tool.mypy.overrides]]
+module = ["cursive.tests.*"]
+disallow_untyped_calls = false
+disallow_untyped_defs = false
+disallow_subclassing_any = false
 
 [tool.ruff]
 line-length = 79

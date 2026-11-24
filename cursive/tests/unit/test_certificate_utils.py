@@ -234,7 +234,7 @@ class TestCertificateUtils(base.TestCase):
         certs = self.load_certificates(['signed_cert.pem'])
         mock_get_cert.side_effect = certs
         cert_uuid = '3'
-        trusted_cert_uuids = []
+        trusted_cert_uuids: list[str] = []
         self.assertRaisesRegex(
             exception.SignatureVerificationError,
             "Certificate chain building failed. Could not locate the "

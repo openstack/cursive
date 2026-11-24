@@ -21,14 +21,12 @@ class CursiveException(Exception):
     To correctly use this class, inherit from it and define
     a 'msg_fmt' property. That msg_fmt will get printf'd
     with the keyword arguments provided to the constructor.
-
     """
 
     msg_fmt = _("An unknown exception occurred.")
-    headers = {}
     safe = False
 
-    def __init__(self, message=None, **kwargs):
+    def __init__(self, message: str | None = None, **kwargs: object) -> None:
         self.kwargs = kwargs
 
         if not message:
@@ -41,11 +39,6 @@ class CursiveException(Exception):
 
         self.message = message
         super().__init__(message)
-
-    def format_message(self):
-        # NOTE(dane-fichter): use the first argument to the python Exception
-        # object which should be our full CursiveException message
-        return self.args[0]
 
 
 class SignatureVerificationError(CursiveException):

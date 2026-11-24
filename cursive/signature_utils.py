@@ -12,8 +12,13 @@
 
 """Support signature verification."""
 
-import binascii
+from __future__ import annotations
 
+import binascii
+from collections.abc import Callable, Mapping
+from typing import ClassVar, TypeVar
+
+from castellan.common.credentials import credential
 from castellan.common.exception import KeyManagerError
 from castellan.common.exception import ManagedObjectNotFoundError
 from castellan import key_manager
@@ -25,6 +30,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import hashes
 from cryptography import x509
+from oslo_context import context as oslo_context
 from oslo_log import log as logging
 from oslo_serialization import base64
 
@@ -35,7 +41,25 @@ from cursive import verifiers
 LOG = logging.getLogger(__name__)
 
 
-HASH_METHODS = {
+Context = credential.Credential | oslo_context.RequestContext
+PublicKey = (
+    rsa.RSAPublicKey
+    | dsa.DSAPublicKey
+    | ec.EllipticCurvePublicKey
+    | verifiers.MLDSAPublicKey
+)
+_KeyT = TypeVar(
+    '_KeyT',
+    rsa.RSAPublicKey,
+    dsa.DSAPublicKey,
+    ec.EllipticCurvePublicKey,
+    mldsa.MLDSA44PublicKey,
+    mldsa.MLDSA65PublicKey,
+    mldsa.MLDSA87PublicKey,
+)
+
+
+HASH_METHODS: dict[str, hashes.HashAlgorithm] = {
     'SHA-224': hashes.SHA224(),
     'SHA-256': hashes.SHA256(),
     'SHA-384': hashes.SHA384(),
@@ -90,15 +114,31 @@ MASK_GEN_ALGORITHMS = {
 
 
 class SignatureKeyType:
-    REGISTERED_TYPES = {}
+    REGISTERED_TYPES: ClassVar[dict[str, SignatureKeyType]] = {}
 
-    def __init__(self, name, public_key_type, create_verifier):
+    def __init__(
+        self,
+        name: str,
+        public_key_type: type[PublicKey],
+        create_verifier: Callable[
+            [bytes | None, hashes.HashAlgorithm | None, PublicKey | None],
+            verifiers.Verifier | None,
+        ],
+    ) -> None:
         self.name = name
         self.public_key_type = public_key_type
         self.create_verifier = create_verifier
 
     @classmethod
-    def register(cls, name, public_key_type, create_verifier):
+    def register(
+        cls,
+        name: str,
+        public_key_type: type[_KeyT],
+        create_verifier: Callable[
+            [bytes | None, hashes.HashAlgorithm | None, _KeyT | None],
+            verifiers.Verifier | None,
+        ],
+    ) -> None:
         """Register a signature key type.
 
         :param name: the name of the signature key type
@@ -107,10 +147,10 @@ class SignatureKeyType:
         """
 
         def checked_create_verifier(
-            signature,
-            hash_method,
-            public_key,
-        ):
+            signature: bytes | None,
+            hash_method: hashes.HashAlgorithm | None,
+            public_key: PublicKey | None,
+        ) -> verifiers.Verifier | None:
             if public_key is not None and not isinstance(
                 public_key, public_key_type
             ):
@@ -127,7 +167,7 @@ class SignatureKeyType:
         )
 
     @classmethod
-    def lookup(cls, name):
+    def lookup(cls, name: str) -> SignatureKeyType:
         """Look up the signature key type.
 
         :param name: the name of the signature key type
@@ -142,7 +182,11 @@ class SignatureKeyType:
 
 
 # each key type will require its own verifier
-def create_verifier_for_pss(signature, hash_method, public_key):
+def create_verifier_for_pss(
+    signature: bytes | None,
+    hash_method: hashes.HashAlgorithm | None,
+    public_key: rsa.RSAPublicKey | None,
+) -> verifiers.RSAVerifier | None:
     """Create the verifier to use when the key type is RSA-PSS.
 
     :param signature: the decoded signature to use
@@ -171,7 +215,11 @@ def create_verifier_for_pss(signature, hash_method, public_key):
     )
 
 
-def create_verifier_for_ecc(signature, hash_method, public_key):
+def create_verifier_for_ecc(
+    signature: bytes | None,
+    hash_method: hashes.HashAlgorithm | None,
+    public_key: ec.EllipticCurvePublicKey | None,
+) -> verifiers.ECCVerifier | None:
     """Create the verifier to use when the key type is ECC_*.
 
     :param signature: the decoded signature to use
@@ -191,7 +239,11 @@ def create_verifier_for_ecc(signature, hash_method, public_key):
     )
 
 
-def create_verifier_for_dsa(signature, hash_method, public_key):
+def create_verifier_for_dsa(
+    signature: bytes | None,
+    hash_method: hashes.HashAlgorithm | None,
+    public_key: dsa.DSAPublicKey | None,
+) -> verifiers.DSAVerifier | None:
     """Create the verifier to use when the key type is DSA
 
     :param signature: the decoded signature to use
@@ -211,7 +263,11 @@ def create_verifier_for_dsa(signature, hash_method, public_key):
     )
 
 
-def create_verifier_for_mldsa(signature, hash_method, public_key):
+def create_verifier_for_mldsa(
+    signature: bytes | None,
+    hash_method: hashes.HashAlgorithm | None,
+    public_key: verifiers.MLDSAPublicKey | None,
+) -> verifiers.MLDSAVerifier | None:
     """Create the verifier to use when the key type is ML-DSA-*.
 
     :param signature: the decoded signature to use
@@ -235,21 +291,36 @@ def create_verifier_for_mldsa(signature, hash_method, public_key):
     )
 
 
-SignatureKeyType.register(RSA_PSS, rsa.RSAPublicKey, create_verifier_for_pss)
-SignatureKeyType.register(DSA, dsa.DSAPublicKey, create_verifier_for_dsa)
+# Abstract public key classes are used for isinstance checks, not constructed.
+SignatureKeyType.register(
+    RSA_PSS,
+    rsa.RSAPublicKey,  # type: ignore[type-abstract]
+    create_verifier_for_pss,
+)
+SignatureKeyType.register(
+    DSA,
+    dsa.DSAPublicKey,  # type: ignore[type-abstract]
+    create_verifier_for_dsa,
+)
 
 # Register the ML-DSA parameter sets which are supported by the backend
 # (cryptography raises UnsupportedAlgorithm from generate()/public_key
 # construction if the backend, e.g. OpenSSL < 3.5, lacks ML-DSA support;
 # that only surfaces when a key of that type is actually used, not here).
 SignatureKeyType.register(
-    ML_DSA_44, mldsa.MLDSA44PublicKey, create_verifier_for_mldsa
+    ML_DSA_44,
+    mldsa.MLDSA44PublicKey,  # type: ignore[type-abstract]
+    create_verifier_for_mldsa,
 )
 SignatureKeyType.register(
-    ML_DSA_65, mldsa.MLDSA65PublicKey, create_verifier_for_mldsa
+    ML_DSA_65,
+    mldsa.MLDSA65PublicKey,  # type: ignore[type-abstract]
+    create_verifier_for_mldsa,
 )
 SignatureKeyType.register(
-    ML_DSA_87, mldsa.MLDSA87PublicKey, create_verifier_for_mldsa
+    ML_DSA_87,
+    mldsa.MLDSA87PublicKey,  # type: ignore[type-abstract]
+    create_verifier_for_mldsa,
 )
 
 # Register the elliptic curves which are supported by the backend
@@ -257,12 +328,14 @@ for curve in ECC_CURVES:
     if default_backend().elliptic_curve_supported(curve):
         SignatureKeyType.register(
             'ECC_' + curve.name.upper(),
-            ec.EllipticCurvePublicKey,
+            ec.EllipticCurvePublicKey,  # type: ignore[type-abstract]
             create_verifier_for_ecc,
         )
 
 
-def should_create_verifier(image_properties):
+def should_create_verifier(
+    image_properties: Mapping[str, object] | None,
+) -> bool:
     """Determine whether a verifier should be created.
 
     Using the image properties, determine whether existing properties indicate
@@ -281,12 +354,12 @@ def should_create_verifier(image_properties):
 
 
 def get_verifier(
-    context,
-    img_signature_certificate_uuid,
-    img_signature_hash_method,
-    img_signature,
-    img_signature_key_type,
-):
+    context: Context | None,
+    img_signature_certificate_uuid: str,
+    img_signature_hash_method: str,
+    img_signature: str | bytes,
+    img_signature_key_type: str,
+) -> verifiers.Verifier:
     """Instantiate signature properties and use them to create a verifier.
 
     :param context: the user context for authentication
@@ -338,7 +411,7 @@ def get_verifier(
         )
 
 
-def get_signature(signature_data):
+def get_signature(signature_data: str | bytes) -> bytes:
     """Decode the signature data and returns the signature.
 
     :param signature_data: the base64-encoded signature data
@@ -357,7 +430,7 @@ def get_signature(signature_data):
     return signature
 
 
-def get_hash_method(hash_method_name):
+def get_hash_method(hash_method_name: str) -> hashes.HashAlgorithm:
     """Verify the hash method name and create the hash method.
 
     :param hash_method_name: the name of the hash method to retrieve
@@ -372,7 +445,11 @@ def get_hash_method(hash_method_name):
     return HASH_METHODS[hash_method_name]
 
 
-def get_public_key(context, signature_certificate_uuid, signature_key_type):
+def get_public_key(
+    context: Context | None,
+    signature_certificate_uuid: str,
+    signature_key_type: SignatureKeyType,
+) -> PublicKey:
     """Create the public key object from a retrieved certificate.
 
     :param context: the user context for authentication
@@ -398,7 +475,9 @@ def get_public_key(context, signature_certificate_uuid, signature_key_type):
     return public_key
 
 
-def get_certificate(context, signature_certificate_uuid):
+def get_certificate(
+    context: Context | None, signature_certificate_uuid: str
+) -> x509.Certificate:
     """Create the certificate object from the retrieved certificate data.
 
     :param context: the user context for authentication

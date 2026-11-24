@@ -155,6 +155,28 @@ class TestCertificateUtils(base.TestCase):
             signing_certificate, signed_certificate
         )
 
+    def test_verify_signing_certificate_without_hash(self):
+        certificate = mock.Mock(spec=x509.Certificate)
+        certificate.signature_hash_algorithm = None
+        self.assertRaisesRegex(
+            exception.SignatureVerificationError,
+            'Certificate signature algorithm must use a hash.',
+            certificate_utils.verify_certificate_signature,
+            certificate,
+            certificate,
+        )
+
+    def test_verify_signing_certificate_with_unsupported_key(self):
+        signing_certificate = mock.Mock(spec=x509.Certificate)
+        certificate = self.load_certificate('signed_cert.pem')
+        self.assertRaisesRegex(
+            exception.SignatureVerificationError,
+            'Unsupported certificate signing public key type.',
+            certificate_utils.verify_certificate_signature,
+            signing_certificate,
+            certificate,
+        )
+
     @mock.patch('cursive.signature_utils.get_certificate')
     @mock.patch('oslo_utils.timeutils.utcnow')
     def test_verify_valid_certificate(self, mock_utcnow, mock_get_cert):
@@ -342,6 +364,14 @@ class TestCertificateUtils(base.TestCase):
             "The certificate must be an x509.Certificate object.",
             context.update,
             None,
+        )
+
+    def test_context_verify_without_certificate(self):
+        context = certificate_utils.CertificateVerificationContext([])
+        self.assertRaisesRegex(
+            exception.SignatureVerificationError,
+            'No certificate has been supplied for verification.',
+            context.verify,
         )
 
     @mock.patch('oslo_utils.timeutils.utcnow')

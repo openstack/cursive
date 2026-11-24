@@ -12,6 +12,7 @@
 
 """Support certificate validation."""
 
+from cryptography.hazmat.primitives.asymmetric import dsa
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -139,6 +140,11 @@ def verify_certificate_signature(signing_certificate, certificate):
     signature_bytes = certificate.signature
     signer_public_key = signing_certificate.public_key()
 
+    if signature_hash_algorithm is None:
+        raise exception.SignatureVerificationError(
+            reason='Certificate signature algorithm must use a hash.'
+        )
+
     if isinstance(signer_public_key, rsa.RSAPublicKey):
         verifier = verifiers.RSAVerifier(
             signature_bytes,
@@ -152,11 +158,15 @@ def verify_certificate_signature(signing_certificate, certificate):
             signature_hash_algorithm,
             signer_public_key,
         )
-    else:
+    elif isinstance(signer_public_key, dsa.DSAPublicKey):
         verifier = verifiers.DSAVerifier(
             signature_bytes,
             signature_hash_algorithm,
             signer_public_key,
+        )
+    else:
+        raise exception.SignatureVerificationError(
+            reason='Unsupported certificate signing public key type.'
         )
 
     verifier.update(certificate.tbs_certificate_bytes)
@@ -302,6 +312,10 @@ class CertificateVerificationContext:
         """
         signed_certificate = self._signed_certificate
         certificate_chain = [('base', signed_certificate)]
+        if signed_certificate is None:
+            raise exception.SignatureVerificationError(
+                reason='No certificate has been supplied for verification.'
+            )
 
         # Build the certificate chain.
         while True:

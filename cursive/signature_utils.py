@@ -100,8 +100,25 @@ class SignatureKeyType:
         :param public_key_type: e.g. RSAPublicKey, DSAPublicKey, etc.
         :param create_verifier: a function to create a verifier for this type
         """
+
+        def checked_create_verifier(
+            signature,
+            hash_method,
+            public_key,
+        ):
+            if public_key is not None and not isinstance(
+                public_key, public_key_type
+            ):
+                raise exception.SignatureVerificationError(
+                    reason=_(
+                        'Invalid public key type for signature key type: %s'
+                    )
+                    % name
+                )
+            return create_verifier(signature, hash_method, public_key)
+
         cls.REGISTERED_TYPES[name] = cls(
-            name, public_key_type, create_verifier
+            name, public_key_type, checked_create_verifier
         )
 
     @classmethod
@@ -379,6 +396,11 @@ def get_certificate(context, signature_certificate_uuid):
     if cert.format == X_509:
         # castellan always encodes certificates in DER format
         cert_data = cert.get_encoded()
+        if cert_data is None:
+            raise exception.SignatureVerificationError(
+                reason=_('Certificate has no encoded data: %s')
+                % signature_certificate_uuid
+            )
         certificate = x509.load_der_x509_certificate(
             cert_data, default_backend()
         )

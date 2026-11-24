@@ -55,6 +55,7 @@ class FakeKeyManager:
         self.certs = {
             'invalid_format_cert': FakeCastellanCertificate('A' * 256, 'BLAH'),
             'valid_format_cert': FakeCastellanCertificate('A' * 256, 'X.509'),
+            'empty_cert': FakeCastellanCertificate(None, 'X.509'),
             'invalid-cert-uuid': ManagedObjectNotFoundError(),
         }
 
@@ -154,6 +155,19 @@ class TestSignatureUtils(base.TestCase):
         for bad_props in bad_image_properties:
             result = signature_utils.should_create_verifier(bad_props)
             self.assertFalse(result)
+
+    def test_create_verifier_invalid_public_key_type(self):
+        key_type = signature_utils.SignatureKeyType.lookup(
+            signature_utils.RSA_PSS
+        )
+        self.assertRaisesRegex(
+            exception.SignatureVerificationError,
+            'Invalid public key type for signature key type: RSA-PSS',
+            key_type.create_verifier,
+            b'signature',
+            signature_utils.HASH_METHODS['SHA-256'],
+            TEST_ECC_PRIVATE_KEY.public_key(),
+        )
 
     @mock.patch('cursive.signature_utils.get_public_key')
     def test_verify_signature_PSS(self, mock_get_pub_key):
@@ -336,7 +350,7 @@ class TestSignatureUtils(base.TestCase):
             signature_utils.RSA_PSS
         )
         result_pub_key = signature_utils.get_public_key(
-            None, None, sig_key_type
+            None, 'certificate-uuid', sig_key_type
         )
         self.assertEqual(fake_cert.public_key(), result_pub_key)
 
@@ -347,7 +361,7 @@ class TestSignatureUtils(base.TestCase):
         mock_get_cert.return_value = fake_cert
         sig_key_type = signature_utils.SignatureKeyType.lookup('ECC_SECP521R1')
         result_pub_key = signature_utils.get_public_key(
-            None, None, sig_key_type
+            None, 'certificate-uuid', sig_key_type
         )
         self.assertEqual(fake_cert.public_key(), result_pub_key)
 
@@ -360,7 +374,7 @@ class TestSignatureUtils(base.TestCase):
             signature_utils.DSA
         )
         result_pub_key = signature_utils.get_public_key(
-            None, None, sig_key_type
+            None, 'certificate-uuid', sig_key_type
         )
         self.assertEqual(fake_cert.public_key(), result_pub_key)
 
@@ -391,6 +405,16 @@ class TestSignatureUtils(base.TestCase):
         mock_load_cert.return_value = x509_cert
         self.assertEqual(
             x509_cert, signature_utils.get_certificate(None, cert_uuid)
+        )
+
+    @mock.patch('castellan.key_manager.API', return_value=FakeKeyManager())
+    def test_get_certificate_without_encoded_data(self, mock_key_manager_API):
+        self.assertRaisesRegex(
+            exception.SignatureVerificationError,
+            'Certificate has no encoded data: empty_cert',
+            signature_utils.get_certificate,
+            None,
+            'empty_cert',
         )
 
     @mock.patch('castellan.key_manager.API', return_value=FakeKeyManager())

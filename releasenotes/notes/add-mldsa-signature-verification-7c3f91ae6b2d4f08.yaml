@@ -1,0 +1,6 @@
+---
+features:
+  - |
+    Added support for verifying ML-DSA image signatures: ``ML-DSA-44``,
+    ``ML-DSA-65``, and ``ML-DSA-87`` are now valid values for the
+    ``img_signature_key_type`` image property.

@@ -20,6 +20,7 @@ from castellan import key_manager
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.asymmetric import dsa
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import mldsa
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import hashes
@@ -46,6 +47,10 @@ HASH_METHODS = {
 RSA_PSS = 'RSA-PSS'
 # DSA Options
 DSA = 'DSA'
+# ML-DSA Options (FIPS 204 post-quantum signatures)
+ML_DSA_44 = 'ML-DSA-44'
+ML_DSA_65 = 'ML-DSA-65'
+ML_DSA_87 = 'ML-DSA-87'
 
 # Binary curves (SECT*) were removed in cryptography 47.0.0; look curves up
 # defensively so import never fails (the loop below skips unsupported ones).
@@ -206,8 +211,46 @@ def create_verifier_for_dsa(signature, hash_method, public_key):
     )
 
 
+def create_verifier_for_mldsa(signature, hash_method, public_key):
+    """Create the verifier to use when the key type is ML-DSA-*.
+
+    :param signature: the decoded signature to use
+    :param hash_method: unused for ML-DSA (see MLDSAVerifier); accepted
+                         only so this function matches the common
+                         create_verifier signature
+    :param public_key: the public key to use, as a cryptography object
+    :returns: the verifier to use to verify the signature for ML-DSA-*.
+    """
+    # confirm none of the inputs are None (hash_method is not required by
+    # ML-DSA itself, but is still required as an image property upstream of
+    # this call, via should_create_verifier/get_verifier)
+    if not signature or not hash_method or not public_key:
+        return None
+
+    # return the verifier
+    return verifiers.MLDSAVerifier(
+        signature,
+        hash_method,
+        public_key,
+    )
+
+
 SignatureKeyType.register(RSA_PSS, rsa.RSAPublicKey, create_verifier_for_pss)
 SignatureKeyType.register(DSA, dsa.DSAPublicKey, create_verifier_for_dsa)
+
+# Register the ML-DSA parameter sets which are supported by the backend
+# (cryptography raises UnsupportedAlgorithm from generate()/public_key
+# construction if the backend, e.g. OpenSSL < 3.5, lacks ML-DSA support;
+# that only surfaces when a key of that type is actually used, not here).
+SignatureKeyType.register(
+    ML_DSA_44, mldsa.MLDSA44PublicKey, create_verifier_for_mldsa
+)
+SignatureKeyType.register(
+    ML_DSA_65, mldsa.MLDSA65PublicKey, create_verifier_for_mldsa
+)
+SignatureKeyType.register(
+    ML_DSA_87, mldsa.MLDSA87PublicKey, create_verifier_for_mldsa
+)
 
 # Register the elliptic curves which are supported by the backend
 for curve in ECC_CURVES:

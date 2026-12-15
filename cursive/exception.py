@@ -40,6 +40,9 @@ class CursiveException(Exception):
         self.message = message
         super().__init__(message)
 
+    def format_message(self) -> str:
+        return self.message
+
 
 class SignatureVerificationError(CursiveException):
     msg_fmt = _("Signature verification for the image failed: %(reason)s.")

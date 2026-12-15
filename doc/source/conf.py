@@ -78,6 +78,6 @@ latex_documents = [
 # intersphinx_mapping = {'http://docs.python.org/': None}
 
 # openstackdocstheme options
-repository_name = 'openstack/cursive'
-bug_project = 'cursive'
-bug_tag = 'docs'
+openstackdocs_repo_name = 'openstack/cursive'
+openstackdocs_bug_project = 'cursive'
+openstackdocs_bug_tag = 'docs'

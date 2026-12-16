@@ -41,7 +41,11 @@ class CursiveException(Exception):
         super().__init__(message)
 
     def format_message(self) -> str:
-        return self.message
+        # NOTE(tkajinam): This is redundant, but is required to make it
+        # compatible with the handling of remote exceptions in nova.
+        # This handling should be migrated to nova at some point.
+        assert isinstance(self.args[0], str)
+        return self.args[0]
 
 
 class SignatureVerificationError(CursiveException):
